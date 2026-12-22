@@ -1,5 +1,6 @@
 package dev.koth.addon.donutsmp.mixin;
 
+import dev.koth.addon.donutsmp.module.AnticheatProbeModule;
 import dev.koth.addon.donutsmp.module.DonutBaseHunterModule;
 import dev.koth.addon.donutsmp.module.PlayerBypassPlusModule;
 import dev.koth.addon.donutsmp.module.PrimePulseFinderModule;
@@ -30,7 +31,8 @@ abstract class KothFxVisualsMixin {
         ClientModule[] added = {
                 new DonutBaseHunterModule(),
                 new PrimePulseFinderModule(),
-                new PlayerBypassPlusModule()
+                new PlayerBypassPlusModule(),
+                new AnticheatProbeModule()
         };
         for (ClientModule module : added) {
             if (ModuleRegistry.get(module.getClass()) == null) {
@@ -47,7 +49,7 @@ abstract class KothFxVisualsMixin {
             return;
         }
         for (String name : List.of(
-                DonutBaseHunterModule.NAME, PrimePulseFinderModule.NAME, PlayerBypassPlusModule.NAME)) {
+                DonutBaseHunterModule.NAME, PrimePulseFinderModule.NAME, PlayerBypassPlusModule.NAME, AnticheatProbeModule.NAME)) {
             if (KothPvpCombat.owns(name) && KothPvpCombat.enabled(name)) {
                 KothRuntimeModules.setEnabled(name, false);
             }

@@ -123,4 +123,29 @@ class EngineTest {
         witness.sweep(seen, 43 * SECOND);
         assertTrue(witness.frozen().isEmpty());
     }
+
+    @Test
+    void fingerprintStatsAggregateSession() {
+        FingerprintStats stats = new FingerprintStats();
+        stats.recordBrand("fabric");
+        stats.recordChannel("grim:transactions");
+        stats.recordChannel("minecraft:brand");
+        stats.recordJoin("view=8 sim=5");
+        for (int i = 0; i < 10; i++) {
+            stats.recordPing(i * 50_000_000L);
+        }
+        stats.recordCorrection("0,64,0");
+        stats.recordChunkData(0L);
+        stats.recordLightUpdate(0L);
+        stats.recordDisconnect("Flying is not enabled");
+        FingerprintStats.Snapshot snapshot = stats.snapshot(1_000_000_000L);
+        assertEquals("fabric", snapshot.brand());
+        assertEquals(2, snapshot.channels().size());
+        assertEquals(10, snapshot.pingCount());
+        assertEquals(50.0, snapshot.pingMedianGapMs(), 0.001);
+        assertEquals(1, snapshot.corrections());
+        assertEquals(1, snapshot.chunkDataCount());
+        assertEquals("Flying is not enabled", snapshot.lastDisconnect());
+        assertTrue(stats.pingCadence(0L).contains("50.0"));
+    }
 }

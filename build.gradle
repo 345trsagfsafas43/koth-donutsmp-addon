@@ -50,6 +50,7 @@ tasks.register('verifyAddon') {
                     !zip.getEntry('dev/koth/addon/donutsmp/module/DonutBaseHunterModule.class') ||
                     !zip.getEntry('dev/koth/addon/donutsmp/module/PrimePulseFinderModule.class') ||
                     !zip.getEntry('dev/koth/addon/donutsmp/module/PlayerBypassPlusModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/AnticheatProbeModule.class') ||
                     !zip.getEntry('koth-donutsmp.mixins.json')) {
                 throw new GradleException('Missing addon modules or metadata')
             }
