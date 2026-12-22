@@ -15,9 +15,10 @@ donor-client mechanisms ported onto KOTH's event/render APIs:
 
 ## 2. Skidding strategy (legal/ethical frame + mechanics)
 
-Donor sources live read-only in `C:\Users\Daniel\Downloads\koth-donor-clients\`.
-Nothing is copied verbatim into the jar: each mechanism is re-implemented against
-KOTH's APIs, in this repo's packages, with provenance noted per file. The donor
+Donor sources live read-only under `C:\Users\Daniel\Downloads\` (full registry
+in `docs/REFERENCES.md`: Anubis, GoobaClient V3, Purxiy). Nothing is copied
+verbatim into the jar: each mechanism is re-implemented against KOTH's APIs,
+in this repo's packages, with provenance noted per file. The older donor
 inventory is `koth-donor-clients\SKID-PLAN.md`.
 
 | Mechanism | Donor | KOTH landing spot |

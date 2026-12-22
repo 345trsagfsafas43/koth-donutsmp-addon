@@ -47,3 +47,11 @@ Donor mechanisms predate the current server anticheat. Unknowns until a live cap
 - Still read-only: none of these modules send packets. Their anticheat surface is the KOTH jar loading inside the client, not addon traffic.
 
 Next evidence needed: name of the anticheat + one live session capture (which chunk lit up, which signal fired) so Q2-Q4 can be confirmed or killed.
+
+## Purxiy reference findings (2026-12-22)
+
+| # | Finding | Effect on this addon |
+|---|---|---|
+| Q7 | Purxiy's bypass scans raw packets for construction blocks below a ceiling, vetoing uniform-deepslate sections. Its sky signal is labelled a legacy encoding anomaly, not proof of a base. | Q3 (zero-sky weight 10) is likely too strong alone; construction-scan signal is the candidate upgrade. Needs a local construction block-id set. |
+| Q8 | Purxiy's SectionLightMap has a UNIFORM state (all nibbles equal, non-zero/full) that our LightClassifier lacks. | Small upgrade candidate; add with a test. |
+| Q9 | Purxiy is Grim-targeted (entity flight, fast mine, 40-tick correction pause). | Transferable only as correction-pause/suppression ideas; our modules are read-only. Probe decides if Grim actually runs here. |
