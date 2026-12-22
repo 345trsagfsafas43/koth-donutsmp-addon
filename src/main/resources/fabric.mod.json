@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "koth_donutsmp",
+  "version": "${version}",
+  "name": "KOTH DonutSMP Addon",
+  "description": "Base-hunting upgrades and a simulation-ring Player Bypass for the KOTH DonutSMP client.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.koth.addon.donutsmp.DonutAddon"]
+  },
+  "mixins": ["koth-donutsmp.mixins.json"],
+  "depends": {
+    "minecraft": "1.21.11",
+    "java": ">=21",
+    "fabricloader": ">=0.19.5",
+    "fabric-api": "*",
+    "kothengine": "*"
+  }
+}

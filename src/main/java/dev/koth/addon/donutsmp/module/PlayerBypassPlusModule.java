@@ -1,0 +1,418 @@
+package dev.koth.addon.donutsmp.module;
+
+import dev.koth.addon.donutsmp.engine.BlockChangeFilter;
+import dev.koth.addon.donutsmp.engine.BypassMath;
+import dev.koth.addon.donutsmp.engine.FrozenWitness;
+import dev.koth.addon.donutsmp.engine.LightClassifier;
+import dev.koth.addon.donutsmp.engine.SignalBook;
+import dev.koth.addon.fx.chat.ModuleChat;
+import dev.koth.addon.fx.event.EventHandler;
+import dev.koth.addon.fx.event.Stage;
+import dev.koth.addon.fx.event.impl.BlockUpdateEvent;
+import dev.koth.addon.fx.event.impl.PacketReceiveNettyEvent;
+import dev.koth.addon.fx.event.impl.Render3DEvent;
+import dev.koth.addon.fx.event.impl.TickEvent;
+import dev.koth.addon.fx.module.ClientModule;
+import dev.koth.addon.fx.module.ModuleCategory;
+import dev.koth.addon.fx.module.setting.BooleanSetting;
+import dev.koth.addon.fx.module.setting.ColorSetting;
+import dev.koth.addon.fx.module.setting.NumberSetting;
+import dev.koth.addon.fx.util.ChunkAreas;
+import dev.koth.addon.fx.util.ChunkOverlay;
+import dev.koth.addon.fx.util.LevelUtil;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.mob.PathAwareEntity;
+import net.minecraft.entity.mob.ShulkerEntity;
+import net.minecraft.network.packet.s2c.play.ChunkDataS2CPacket;
+import net.minecraft.network.packet.s2c.play.GameJoinS2CPacket;
+import net.minecraft.network.packet.s2c.play.LightData;
+import net.minecraft.network.packet.s2c.play.LightUpdateS2CPacket;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.ColorHelper;
+import net.minecraft.world.World;
+
+/**
+ * New Player Bypass, distinct from KOTH's built-in Player Bypass: it watches the simulation ring
+ * outside the player's own simulation distance. Block ticks, chunk re-sends and zeroed sky-light
+ * sections accumulate in a decaying SignalBook; a radial field over the simulation square is
+ * peak-picked, frozen chunks mask their centre and halve neighbours, and spaced peaks are reported
+ * as hidden-player suspects. Ported mechanism: Anubis PlayerBypassModule + SimulationSignals.
+ */
+@Environment(EnvType.CLIENT)
+public final class PlayerBypassPlusModule extends ClientModule {
+    public static final String NAME = "Player Bypass Plus";
+
+    private static final int MAX_FOUND = 256;
+
+    private final BooleanSetting render = this.addSetting("render", new BooleanSetting("Render", true));
+    private final BooleanSetting tracers = this.addSetting("tracers", new BooleanSetting("Tracers", true));
+    private final ColorSetting baseColor = this.addSetting("base-color", new ColorSetting("Base Color", -2516480));
+    private final ColorSetting suspectColor = this.addSetting("suspect-color", new ColorSetting("Suspect Color", -5766));
+    private final NumberSetting sensitivity = this.addSetting("sensitivity", new NumberSetting("Sensitivity", 5.0F, 1.0F, 10.0F).step(1.0F));
+    private final NumberSetting memorySeconds = this.addSetting("memory-seconds", new NumberSetting("Memory (s)", 45.0F, 5.0F, 120.0F).step(5.0F));
+    private final NumberSetting ringMargin = this.addSetting("ring-margin", new NumberSetting("Ring Margin", 0.0F, 0.0F, 4.0F).step(1.0F));
+
+    private final SignalBook signals = new SignalBook(45.0F);
+    private final FrozenWitness frozenWitness = new FrozenWitness();
+    private final ChunkOverlay overlay = new ChunkOverlay();
+    private final ChunkAreas areas = new ChunkAreas();
+
+    private final Map<RegistryKey<World>, LongLinkedOpenHashSet> foundByDimension = new HashMap<>();
+    private LongLinkedOpenHashSet found = new LongLinkedOpenHashSet();
+    private final LongOpenHashSet peaks = new LongOpenHashSet();
+    private final LongOpenHashSet shownBases = new LongOpenHashSet();
+    private final LongOpenHashSet shownSuspects = new LongOpenHashSet();
+    private final Long2FloatOpenHashMap field = new Long2FloatOpenHashMap();
+    private final Long2FloatOpenHashMap raw = new Long2FloatOpenHashMap();
+    private final IntOpenHashSet seenEntities = new IntOpenHashSet();
+    private ClientWorld lastWorld;
+    private int ticks;
+
+    public PlayerBypassPlusModule() {
+        super(NAME, "Simulation-ring hidden-player detector: ticks, re-sends and zeroed sky light become suspects.", ModuleCategory.BASE_RAID);
+        this.usesNotifications();
+    }
+
+    @Override
+    protected void onEnable() {
+        this.signals.clear();
+        this.frozenWitness.clear();
+        this.foundByDimension.clear();
+        this.found = new LongLinkedOpenHashSet();
+        this.peaks.clear();
+        this.shownBases.clear();
+        this.shownSuspects.clear();
+        this.lastWorld = MinecraftClient.getInstance().world;
+    }
+
+    @Override
+    protected void onDisable() {
+        this.signals.clear();
+        this.frozenWitness.clear();
+        this.foundByDimension.clear();
+        this.found = new LongLinkedOpenHashSet();
+        this.peaks.clear();
+        this.shownBases.clear();
+        this.shownSuspects.clear();
+        this.lastWorld = null;
+    }
+
+    @EventHandler
+    public void onPacket(PacketReceiveNettyEvent event) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (event.packet instanceof GameJoinS2CPacket) {
+            mc.execute(() -> {
+                if (this.isEnabled()) {
+                    this.signals.clear();
+                }
+            });
+        } else if (event.packet instanceof ChunkDataS2CPacket packet) {
+            int chunkX = packet.getChunkX();
+            int chunkZ = packet.getChunkZ();
+            boolean zeroed = this.hasZeroed(packet.getLightData());
+            mc.execute(() -> this.onChunkData(mc, chunkX, chunkZ, zeroed));
+        } else if (event.packet instanceof LightUpdateS2CPacket packet) {
+            int chunkX = packet.getChunkX();
+            int chunkZ = packet.getChunkZ();
+            boolean zeroed = this.hasZeroed(packet.getData());
+            mc.execute(() -> {
+                if (this.isEnabled() && zeroed) {
+                    this.signals.add(ChunkPos.toLong(chunkX, chunkZ), SignalBook.Kind.ZERO_LIGHT, 10.0F,
+                            System.nanoTime(), "zeroed sky section");
+                }
+            });
+        }
+    }
+
+    private boolean hasZeroed(LightData data) {
+        ClientWorld world = MinecraftClient.getInstance().world;
+        if (world == null) {
+            return false;
+        }
+        return LightClassifier.hasZeroedSky(data, world.getBottomSectionCoord(), world.countVerticalSections(),
+                LightClassifier.BASE_DETECT_CEILING_Y);
+    }
+
+    private void onChunkData(MinecraftClient mc, int chunkX, int chunkZ, boolean zeroed) {
+        if (!this.isEnabled() || mc.world == null) {
+            return;
+        }
+        long key = ChunkPos.toLong(chunkX, chunkZ);
+        long now = System.nanoTime();
+        if (mc.world.getChunkManager().isChunkLoaded(chunkX, chunkZ)) {
+            this.signals.add(key, SignalBook.Kind.CHUNK_RESEND, 5.0F, now, "chunk re-sent while loaded");
+        }
+        if (zeroed) {
+            this.signals.add(key, SignalBook.Kind.ZERO_LIGHT, 10.0F, now, "zeroed sky section");
+        }
+    }
+
+    @EventHandler
+    public void onBlockUpdate(BlockUpdateEvent event) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.world == null || mc.player == null || event.pos == null || event.pos.getY() < 0) {
+            return;
+        }
+        if (BlockChangeFilter.isNoise(event.newState) || BlockChangeFilter.isNoise(event.oldState)) {
+            return;
+        }
+        long key = ChunkPos.toLong(event.pos.getX() >> 4, event.pos.getZ() >> 4);
+        boolean natural = BlockChangeFilter.naturalTick(event.oldState, event.newState);
+        if (natural) {
+            this.signals.add(key, SignalBook.Kind.TICK_CHANGE, 10.0F, System.nanoTime(),
+                    "tick " + BlockChangeFilter.describe(event.oldState) + " -> " + BlockChangeFilter.describe(event.newState));
+        } else {
+            this.signals.add(key, SignalBook.Kind.BLOCK_CHANGE, 1.6F, System.nanoTime(),
+                    "block " + BlockChangeFilter.describe(event.oldState) + " -> " + BlockChangeFilter.describe(event.newState));
+        }
+    }
+
+    @EventHandler(stage = Stage.POST)
+    public void onTick(TickEvent event) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.world == null || mc.player == null) {
+            return;
+        }
+        if (mc.world != this.lastWorld) {
+            this.lastWorld = mc.world;
+            this.signals.clear();
+            this.frozenWitness.clear();
+        }
+        RegistryKey<World> dimension = mc.world.getRegistryKey();
+        this.found = this.foundByDimension.computeIfAbsent(dimension, ignored -> new LongLinkedOpenHashSet());
+        this.signals.setMemorySeconds(this.memorySeconds.get());
+        if (!LevelUtil.isOverworld(mc.world)) {
+            return;
+        }
+        this.sweepFrozen(mc);
+        if (++this.ticks % 5 != 0) {
+            return;
+        }
+        this.collect(mc);
+        this.alert(mc);
+        this.refreshShown(mc);
+        this.signals.prune(System.nanoTime(), 0.05F);
+    }
+
+    private int simulation(MinecraftClient mc) {
+        int view = BypassMath.viewDistance(mc.options.getViewDistance().getValue());
+        int sim = Math.max(1, mc.options.getSimulationDistance().getValue());
+        return Math.max(1, Math.min(sim, view - 3 - this.ringMargin.getInt()));
+    }
+
+    private int view(MinecraftClient mc) {
+        return BypassMath.viewDistance(mc.options.getViewDistance().getValue());
+    }
+
+    private void sweepFrozen(MinecraftClient mc) {
+        this.seenEntities.clear();
+        for (Entity entity : mc.world.getEntities()) {
+            if (entity instanceof PathAwareEntity && !(entity instanceof ShulkerEntity)
+                    && !entity.hasVehicle() && !entity.hasPassengers()
+                    && !(entity instanceof LivingEntity living && living.isSleeping())) {
+                this.seenEntities.add(entity.getId());
+                long key = ChunkPos.toLong(entity.getBlockPos().getX() >> 4, entity.getBlockPos().getZ() >> 4);
+                this.frozenWitness.observe(entity.getId(), key, entity.getX(), entity.getY(), entity.getZ(), System.nanoTime());
+            }
+        }
+        this.frozenWitness.sweep(this.seenEntities, System.nanoTime());
+    }
+
+    /** Rebuilds the radial field from signals inside the ring, exactly like Anubis collect(). */
+    private void collect(MinecraftClient mc) {
+        this.peaks.clear();
+        this.field.clear();
+        this.raw.clear();
+        long now = System.nanoTime();
+        int sim = this.simulation(mc);
+        int view = this.view(mc);
+        int start = BypassMath.ringStart(sim, this.ringMargin.getInt());
+        int pcx = mc.player.getBlockPos().getX() >> 4;
+        int pcz = mc.player.getBlockPos().getZ() >> 4;
+        int side = sim * 2 + 1;
+        float[] weights = new float[side * side];
+        for (int dx = -sim; dx <= sim; dx++) {
+            for (int dz = -sim; dz <= sim; dz++) {
+                weights[(dx + sim) * side + dz + sim] = BypassMath.radialWeight(dx, dz, sim);
+            }
+        }
+        for (SignalBook.View signal : this.signals.snapshot(now, 0.5F, Integer.MAX_VALUE)) {
+            long key = signal.chunkKey();
+            int cx = ChunkPos.getPackedX(key);
+            int cz = ChunkPos.getPackedZ(key);
+            if (!BypassMath.inOuterRing(cx, cz, pcx, pcz, start, view)) {
+                continue;
+            }
+            for (int dx = -sim; dx <= sim; dx++) {
+                for (int dz = -sim; dz <= sim; dz++) {
+                    long area = ChunkPos.toLong(cx + dx, cz + dz);
+                    this.field.addTo(area, signal.score() * weights[(dx + sim) * side + dz + sim]);
+                    this.raw.addTo(area, signal.score());
+                }
+            }
+        }
+        for (long frozenKey : this.frozenWitness.frozen()) {
+            this.field.remove(frozenKey);
+            this.raw.remove(frozenKey);
+            int fx = ChunkPos.getPackedX(frozenKey);
+            int fz = ChunkPos.getPackedZ(frozenKey);
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    long near = ChunkPos.toLong(fx + dx, fz + dz);
+                    if (this.field.containsKey(near)) {
+                        this.field.put(near, this.field.get(near) * 0.5F);
+                        this.raw.put(near, this.raw.get(near) * 0.5F);
+                    }
+                }
+            }
+        }
+        float threshold = BypassMath.threshold(this.sensitivity.getInt());
+        for (var entry : this.field.long2FloatEntrySet()) {
+            long key = entry.getLongKey();
+            if (!(this.raw.get(key) < threshold) && this.isPeak(key, entry.getFloatValue(), sim)) {
+                this.peaks.add(key);
+            }
+        }
+    }
+
+    private boolean isPeak(long key, float value, int reach) {
+        int cx = ChunkPos.getPackedX(key);
+        int cz = ChunkPos.getPackedZ(key);
+        for (int dx = -reach; dx <= reach; dx++) {
+            for (int dz = -reach; dz <= reach; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                long other = ChunkPos.toLong(cx + dx, cz + dz);
+                float near = this.field.get(other);
+                if (near > value || near == value && other < key) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void alert(MinecraftClient mc) {
+        int sim = this.simulation(mc);
+        int spacing = Math.max(4, 2 * sim);
+        LongIterator iterator = this.peaks.iterator();
+        while (iterator.hasNext()) {
+            long key = iterator.nextLong();
+            if (this.near(key, spacing)) {
+                continue;
+            }
+            this.remember(key);
+            if (this.notificationsOn()) {
+                int x = (ChunkPos.getPackedX(key) << 4) + 8;
+                int z = (ChunkPos.getPackedZ(key) << 4) + 8;
+                this.report(mc, key, x, z);
+            }
+        }
+    }
+
+    private boolean near(long key, int spacing) {
+        int cx = ChunkPos.getPackedX(key);
+        int cz = ChunkPos.getPackedZ(key);
+        for (long old : this.found) {
+            if (BypassMath.chunkDistance(cx, cz, ChunkPos.getPackedX(old), ChunkPos.getPackedZ(old)) <= spacing) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void remember(long key) {
+        this.found.add(key);
+        while (this.found.size() > MAX_FOUND) {
+            this.found.removeFirstLong();
+        }
+    }
+
+    private void report(MinecraftClient mc, long foundKey, int x, int z) {
+        int sim = this.simulation(mc);
+        int start = BypassMath.ringStart(sim, this.ringMargin.getInt());
+        int fx = ChunkPos.getPackedX(foundKey);
+        int fz = ChunkPos.getPackedZ(foundKey);
+        long now = System.nanoTime();
+        List<SignalBook.View> sources = new ArrayList<>();
+        for (SignalBook.View signal : this.signals.snapshot(now, 0.5F, Integer.MAX_VALUE)) {
+            long key = signal.chunkKey();
+            int distance = BypassMath.chunkDistance(ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key), fx, fz);
+            if (distance <= sim) {
+                sources.add(signal);
+            }
+        }
+        sources.sort((a, b) -> Float.compare(b.score(), a.score()));
+        StringBuilder out = new StringBuilder();
+        out.append(String.format(Locale.ROOT, "hidden player suspect %d, %d from %d chunks (sim %d, ring %d-%d)",
+                x, z, sources.size(), sim, start, this.view(mc)));
+        ModuleChat.send(this, out.toString());
+        int shown = Math.min(4, sources.size());
+        for (int i = 0; i < shown; i++) {
+            SignalBook.View signal = sources.get(i);
+            long key = signal.chunkKey();
+            int sx = (ChunkPos.getPackedX(key) << 4) + 8;
+            int sz = (ChunkPos.getPackedZ(key) << 4) + 8;
+            ModuleChat.send(this, String.format(Locale.ROOT, "  chunk %d, %d score %.1f [%s] %s",
+                    sx, sz, signal.score(), signal.summary(),
+                    signal.recent().isEmpty() ? "" : signal.recent().get(signal.recent().size() - 1)));
+        }
+    }
+
+    private void refreshShown(MinecraftClient mc) {
+        this.shownBases.clear();
+        this.shownSuspects.clear();
+        int pcx = mc.player.getBlockPos().getX() >> 4;
+        int pcz = mc.player.getBlockPos().getZ() >> 4;
+        int reach = this.view(mc) + this.simulation(mc) + 2;
+        for (long key : this.found) {
+            if (BypassMath.chunkDistance(ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key), pcx, pcz) <= reach) {
+                this.shownBases.add(key);
+            }
+        }
+        for (long key : this.peaks) {
+            if (!this.found.contains(key)
+                    && BypassMath.chunkDistance(ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key), pcx, pcz) <= reach) {
+                this.shownSuspects.add(key);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onRender3D(Render3DEvent event) {
+        if (!this.render.get()) {
+            return;
+        }
+        if (!this.shownBases.isEmpty()) {
+            int fill = this.baseColor.argb();
+            this.overlay.draw(this.shownBases, fill, event.partialTick);
+            if (this.tracers.get()) {
+                this.areas.drawTracers(this.shownBases, ChunkOverlay.MARKER_Y, ColorHelper.fullAlpha(fill));
+            }
+        }
+        if (!this.shownSuspects.isEmpty()) {
+            int fill = this.suspectColor.argb();
+            this.overlay.draw(this.shownSuspects, fill, event.partialTick);
+            if (this.tracers.get()) {
+                this.areas.drawTracers(this.shownSuspects, ChunkOverlay.MARKER_Y, ColorHelper.fullAlpha(fill));
+            }
+        }
+    }
+}

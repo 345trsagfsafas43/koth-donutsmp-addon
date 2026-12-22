@@ -1,0 +1,68 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.18.4'
+}
+
+version = '1.0.0'
+group = 'dev.koth.addon'
+base.archivesName = 'KothDonutSMP'
+
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+def koth = file(providers.gradleProperty('kothJar').getOrElse('../koth-client-fabric-0.3.0-beta.2-pvp.jar'))
+if (!koth.isFile()) throw new GradleException('Set -PkothJar=<path to your KOTH client jar>')
+def api = 'net.fabricmc.fabric-api:fabric-api:0.141.6+1.21.11'
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.11'
+    mappings 'net.fabricmc:yarn:1.21.11+build.4:v2'
+    modImplementation 'net.fabricmc:fabric-loader:0.19.5'
+    modImplementation api
+    modCompileOnly files(koth)
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    inputs.property('version', project.version)
+    filesMatching('fabric.mod.json') { expand(version: project.version) }
+}
+
+test {
+    useJUnitPlatform()
+}
+
+def release = tasks.named('remapJar').flatMap { it.archiveFile }
+tasks.register('verifyAddon') {
+    inputs.files(release, koth)
+    doLast {
+        new java.util.zip.ZipFile(release.get().asFile).withCloseable { zip ->
+            def metadata = zip.getInputStream(zip.getEntry('fabric.mod.json')).withCloseable {
+                new groovy.json.JsonSlurper().parse(it)
+            }
+            if (metadata.id != 'koth_donutsmp' || !metadata.depends.kothengine ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/DonutBaseHunterModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/PrimePulseFinderModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/PlayerBypassPlusModule.class') ||
+                    !zip.getEntry('koth-donutsmp.mixins.json')) {
+                throw new GradleException('Missing addon modules or metadata')
+            }
+            new java.util.zip.ZipFile(koth).withCloseable { host ->
+                zip.entries().each { entry ->
+                    def name = entry.name
+                    if (name.endsWith('.jar') || name.startsWith('dev/koth/smoke/') ||
+                            (name.endsWith('.class') && host.getEntry(name) != null)) {
+                        throw new GradleException("Unexpected addon entry: $name")
+                    }
+                }
+            }
+        }
+    }
+}
+check.dependsOn 'verifyAddon'

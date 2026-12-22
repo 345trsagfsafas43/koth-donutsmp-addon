@@ -1,0 +1,6 @@
+# chunkX chunkZ KIND weight nanos detail...
+# Replay fixture: recorded-style packet/block events fed to SignalBook with a fake clock.
+10 20 ZERO_LIGHT 10.0 1000000000 zeroed sky section
+10 20 TICK_CHANGE 10.0 2000000000 tick crops_growth
+10 21 CHUNK_RESEND 5.0 3000000000 chunk re-sent while loaded
+11 20 BLOCK_CHANGE 1.6 4000000000 block stone->air

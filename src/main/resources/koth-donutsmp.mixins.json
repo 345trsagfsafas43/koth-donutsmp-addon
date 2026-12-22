@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.koth.addon.donutsmp.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["KothFxVisualsMixin"],
+  "injectors": {"defaultRequire": 1}
+}
