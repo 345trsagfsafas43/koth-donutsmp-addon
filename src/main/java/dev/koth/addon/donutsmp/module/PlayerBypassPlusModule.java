@@ -41,6 +41,7 @@ import net.minecraft.entity.mob.ShulkerEntity;
 import net.minecraft.network.packet.s2c.play.ChunkDataS2CPacket;
 import net.minecraft.network.packet.s2c.play.GameJoinS2CPacket;
 import net.minecraft.network.packet.s2c.play.LightData;
+import net.minecraft.network.packet.s2c.play.ChunkLoadDistanceS2CPacket;
 import net.minecraft.network.packet.s2c.play.LightUpdateS2CPacket;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.util.math.ChunkPos;
@@ -82,6 +83,9 @@ public final class PlayerBypassPlusModule extends ClientModule {
     private final Long2FloatOpenHashMap raw = new Long2FloatOpenHashMap();
     private final IntOpenHashSet seenEntities = new IntOpenHashSet();
     private ClientWorld lastWorld;
+    private int serverView = -1;
+    private int serverSim = -1;
+    private final java.util.HashMap<Long, Long> lastMoveSignalAt = new java.util.HashMap<>();
     private int ticks;
 
     public PlayerBypassPlusModule() {
@@ -116,10 +120,21 @@ public final class PlayerBypassPlusModule extends ClientModule {
     @EventHandler
     public void onPacket(PacketReceiveNettyEvent event) {
         MinecraftClient mc = MinecraftClient.getInstance();
-        if (event.packet instanceof GameJoinS2CPacket) {
+        if (event.packet instanceof GameJoinS2CPacket join) {
+            int sim = join.simulationDistance();
+            int view = join.viewDistance();
             mc.execute(() -> {
                 if (this.isEnabled()) {
+                    this.serverSim = sim;
+                    this.serverView = view;
                     this.signals.clear();
+                }
+            });
+        } else if (event.packet instanceof ChunkLoadDistanceS2CPacket distance) {
+            int view = distance.getDistance();
+            mc.execute(() -> {
+                if (this.isEnabled()) {
+                    this.serverView = view;
                 }
             });
         } else if (event.packet instanceof ChunkDataS2CPacket packet) {
@@ -211,13 +226,15 @@ public final class PlayerBypassPlusModule extends ClientModule {
     }
 
     private int simulation(MinecraftClient mc) {
-        int view = BypassMath.viewDistance(mc.options.getViewDistance().getValue());
-        int sim = Math.max(1, mc.options.getSimulationDistance().getValue());
+        int view = this.view(mc);
+        int base = this.serverSim > 0 ? this.serverSim : mc.options.getSimulationDistance().getValue();
+        int sim = Math.max(1, base);
         return Math.max(1, Math.min(sim, view - 3 - this.ringMargin.getInt()));
     }
 
     private int view(MinecraftClient mc) {
-        return BypassMath.viewDistance(mc.options.getViewDistance().getValue());
+        int option = BypassMath.viewDistance(mc.options.getViewDistance().getValue());
+        return this.serverView > 0 ? Math.max(2, Math.min(this.serverView, option)) : option;
     }
 
     private void sweepFrozen(MinecraftClient mc) {
@@ -231,7 +248,17 @@ public final class PlayerBypassPlusModule extends ClientModule {
                 this.frozenWitness.observe(entity.getId(), key, entity.getX(), entity.getY(), entity.getZ(), System.nanoTime());
             }
         }
-        this.frozenWitness.sweep(this.seenEntities, System.nanoTime());
+        long now = System.nanoTime();
+        this.frozenWitness.sweep(this.seenEntities, now);
+        // Anticheat packet filtering can drop light/resend evidence. Moving mobs are local entity
+        // state: a mob moving in the outer ring means something is simulating that chunk.
+        for (long key : this.frozenWitness.activeChunks(now, 2_000_000_000L)) {
+            Long last = this.lastMoveSignalAt.get(key);
+            if (last == null || now - last >= 5_000_000_000L) {
+                this.lastMoveSignalAt.put(key, now);
+                this.signals.add(key, SignalBook.Kind.MOB_MOVE, 2.5F, now, "mob moving in ring");
+            }
+        }
     }
 
     /** Rebuilds the radial field from signals inside the ring, exactly like Anubis collect(). */

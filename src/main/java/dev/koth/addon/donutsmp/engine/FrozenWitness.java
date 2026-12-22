@@ -76,6 +76,17 @@ public final class FrozenWitness {
         }
     }
 
+    /** Chunks with a mob that moved within the window. Local entity state only, survives packet filtering. */
+    public LongOpenHashSet activeChunks(long now, long windowNanos) {
+        LongOpenHashSet active = new LongOpenHashSet();
+        for (Track track : this.tracks.values()) {
+            if (now - track.lastMoved <= windowNanos) {
+                active.add(track.chunkKey);
+            }
+        }
+        return active;
+    }
+
     public LongOpenHashSet frozen() {
         return this.frozen;
     }

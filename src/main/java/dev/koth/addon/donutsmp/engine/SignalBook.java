@@ -20,7 +20,8 @@ public final class SignalBook {
         TICK_CHANGE("Tick Change"),
         CHUNK_RESEND("Chunk Resend"),
         FROZEN_ACTIVITY("Frozen Witness"),
-        TUNNEL_ENTRANCE("Tunnel Mouth");
+        TUNNEL_ENTRANCE("Tunnel Mouth"),
+        MOB_MOVE("Mob Move");
 
         public final String title;
 
@@ -39,6 +40,7 @@ public final class SignalBook {
             int chunkResends,
             int frozenActivity,
             int tunnelEntrances,
+            int mobMoves,
             List<String> recent
     ) {
         public String summary() {
@@ -50,6 +52,7 @@ public final class SignalBook {
             append(out, "resend", this.chunkResends);
             append(out, "frozen", this.frozenActivity);
             append(out, "tunnel", this.tunnelEntrances);
+            append(out, "mob", this.mobMoves);
             return out.toString();
         }
 
@@ -140,6 +143,7 @@ public final class SignalBook {
                 signal.counts[Kind.CHUNK_RESEND.ordinal()],
                 signal.counts[Kind.FROZEN_ACTIVITY.ordinal()],
                 signal.counts[Kind.TUNNEL_ENTRANCE.ordinal()],
+                signal.counts[Kind.MOB_MOVE.ordinal()],
                 List.copyOf(signal.recent)
         );
     }
@@ -173,6 +177,7 @@ public final class SignalBook {
                         refreshed.counts[Kind.CHUNK_RESEND.ordinal()],
                         refreshed.counts[Kind.FROZEN_ACTIVITY.ordinal()],
                         refreshed.counts[Kind.TUNNEL_ENTRANCE.ordinal()],
+                        refreshed.counts[Kind.MOB_MOVE.ordinal()],
                         List.copyOf(refreshed.recent)
                 ));
             }

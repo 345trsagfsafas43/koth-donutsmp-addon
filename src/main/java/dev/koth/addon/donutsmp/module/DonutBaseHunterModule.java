@@ -59,6 +59,8 @@ public final class DonutBaseHunterModule extends ClientModule {
     private final ColorSetting suspectColor = this.addSetting("suspect-color", new ColorSetting("Suspect Color", -5766));
     private final NumberSetting minScore = this.addSetting("min-score", new NumberSetting("Min Score", 8.0F, 1.0F, 40.0F).step(1.0F));
     private final NumberSetting memorySeconds = this.addSetting("memory-seconds", new NumberSetting("Memory (s)", 45.0F, 5.0F, 120.0F).step(5.0F));
+    private final NumberSetting minKinds = this.addSetting("min-kinds", new NumberSetting("Min Signal Kinds", 1.0F, 1.0F, 3.0F).step(1.0F));
+    private final java.util.HashMap<Long, Long> lastMoveSignalAt = new java.util.HashMap<>();
 
     private final SignalBook signals = new SignalBook(45.0F);
     private final FrozenWitness frozenWitness = new FrozenWitness();
@@ -205,7 +207,15 @@ public final class DonutBaseHunterModule extends ClientModule {
                 this.frozenWitness.observe(entity.getId(), key, entity.getX(), entity.getY(), entity.getZ(), System.nanoTime());
             }
         }
-        this.frozenWitness.sweep(this.seenEntities, System.nanoTime());
+        long now = System.nanoTime();
+        this.frozenWitness.sweep(this.seenEntities, now);
+        for (long key : this.frozenWitness.activeChunks(now, 2_000_000_000L)) {
+            Long last = this.lastMoveSignalAt.get(key);
+            if (last == null || now - last >= 5_000_000_000L) {
+                this.lastMoveSignalAt.put(key, now);
+                this.signals.add(key, SignalBook.Kind.MOB_MOVE, 1.0F, now, "mob moving");
+            }
+        }
     }
 
     /** Chunks the player has walked through are simulated by us, so their signals are explained away. */
@@ -238,6 +248,10 @@ public final class DonutBaseHunterModule extends ClientModule {
             }
             // A frozen mob "explains" activity better than a base does: demote, never delete.
             boolean demoted = this.frozenWitness.frozen().contains(key);
+            // Cross-confirmation: one signal kind alone can be spoofed/filtered by the anticheat.
+            if (signal.score() >= base && this.minKinds.getInt() > 1 && distinctKinds(signal) < this.minKinds.getInt()) {
+                demoted = true;
+            }
             if (signal.score() >= base && !demoted) {
                 this.shownBases.add(key);
                 this.maybeNotify(key, signal, now);
@@ -248,6 +262,19 @@ public final class DonutBaseHunterModule extends ClientModule {
                 }
             }
         }
+    }
+
+    private static int distinctKinds(SignalBook.View signal) {
+        int kinds = 0;
+        if (signal.zeroLightHits() > 0) kinds++;
+        if (signal.lightPulses() > 0) kinds++;
+        if (signal.blockChanges() > 0) kinds++;
+        if (signal.tickChanges() > 0) kinds++;
+        if (signal.chunkResends() > 0) kinds++;
+        if (signal.frozenActivity() > 0) kinds++;
+        if (signal.tunnelEntrances() > 0) kinds++;
+        if (signal.mobMoves() > 0) kinds++;
+        return kinds;
     }
 
     private void maybeNotify(long key, SignalBook.View signal, long now) {

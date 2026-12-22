@@ -37,3 +37,13 @@ the module settings and log what changed.
 3. Add rows to `src/test/resources/fixtures/replay.txt` (format documented in the file)
    and assert the expected peak in `EngineTest`. A threshold change that breaks the
    fixture is a regression, not a tune.
+
+## Anticheat robustness (added after first build)
+
+Donor mechanisms predate the current server anticheat. Unknowns until a live capture says otherwise:
+
+- Which signals the anticheat filters, delays, batches or spoofs is **unverified**. Treat Q2/Q3/Q4 as hypotheses.
+- Mitigations shipped: (1) server view/sim distances read from `GameJoin` + `ChunkLoadDistance` packets instead of client options; (2) `MOB_MOVE` signal from local entity state (moving mob in the outer ring = server is simulating that chunk) — this survives light/resend packet filtering; (3) Base Hunter `Min Signal Kinds` cross-confirmation so one spoofed/filtered signal kind cannot alone render a base.
+- Still read-only: none of these modules send packets. Their anticheat surface is the KOTH jar loading inside the client, not addon traffic.
+
+Next evidence needed: name of the anticheat + one live session capture (which chunk lit up, which signal fired) so Q2-Q4 can be confirmed or killed.
