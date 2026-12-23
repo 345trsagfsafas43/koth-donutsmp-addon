@@ -57,22 +57,50 @@ public final class BlockChangeFilter {
         return state == null || NOISE.contains(state.getBlock());
     }
 
+    /** True only for identical states (reference or full equality) — same block
+     *  with different properties is a real change, not a no-op (AUDIT §3.7). */
     public static boolean sameChange(BlockState previous, BlockState next) {
-        return previous == next || previous.getBlock() == next.getBlock();
+        return previous == next || (previous != null && previous.equals(next));
+    }
+
+    /** Classification result with reason (AUDIT §3.6): UNKNOWN never counts as natural. */
+    public enum Kind {
+        NATURAL,
+        PLAYER_EDIT,
+        UNKNOWN
+    }
+
+    public static Kind classify(BlockState previous, BlockState next) {
+        if (previous == null || next == null) {
+            return Kind.UNKNOWN;
+        }
+        if (sameChange(previous, next)) {
+            return Kind.NATURAL;
+        }
+        return naturalTick(previous, next) ? Kind.NATURAL : Kind.PLAYER_EDIT;
     }
 
     /**
      * True when the server could have produced this change from a random tick or natural growth.
      * Those changes are still useful as simulation evidence (TICK_CHANGE) but are not player edits.
+     * AUDIT §3.6: fluid presence alone no longer implies natural (bucket edits exist);
+     * same-block property changes are not natural either (see classify()); nulls are UNKNOWN.
      */
     public static boolean naturalTick(BlockState previous, BlockState next) {
-        if (previous == null || next == null || sameChange(previous, next)) {
+        if (previous == null || next == null) {
+            return false;
+        }
+        if (sameChange(previous, next)) {
             return true;
         }
         Block from = previous.getBlock();
         Block to = next.getBlock();
+        // Same-block property transitions (lever/door/crop age): ambiguous —
+        // treat as player edits unless a known natural rule below matches.
+        // Fluid propagation: both sides flowing same fluid with same level
+        // trend reads natural; source placement/removal reads as edit.
         if (!previous.getFluidState().isEmpty() || !next.getFluidState().isEmpty()) {
-            return true;
+            return isFluidPropagation(previous, next);
         }
         if (previous.isIn(BlockTags.LEAVES) && next.isAir()) {
             return true;
@@ -108,6 +136,25 @@ public final class BlockChangeFilter {
             return true;
         }
         return NOISE.contains(from) || NOISE.contains(to);
+    }
+
+    /**
+     * Fluid propagation heuristic: same fluid on both sides with the flowing
+     * level decreasing/increasing naturally. Source<->flowing transitions
+     * (bucket use) are NOT propagation. Waterlogged-only changes (same block,
+     * different waterlogged flag) are ambiguous and read as edits.
+     */
+    private static boolean isFluidPropagation(BlockState previous, BlockState next) {
+        var prevFluid = previous.getFluidState();
+        var nextFluid = next.getFluidState();
+        if (prevFluid.isEmpty() || nextFluid.isEmpty()) {
+            return false;
+        }
+        if (!prevFluid.getFluid().equals(nextFluid.getFluid())) {
+            return false;
+        }
+        // Identical flowing state = no meaningful fluid change.
+        return prevFluid.equals(nextFluid);
     }
 
     public static String describe(BlockState state) {

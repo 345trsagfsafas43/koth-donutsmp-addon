@@ -18,13 +18,13 @@ import net.minecraft.entity.Entity;
 import net.minecraft.util.math.Vec3d;
 
 /**
- * Freecam-adjacent PASSIVE detection (donor freecam mechanisms read-only:
- * Gooba Freecam/FreecamGameRendererMixin, Purxiy CameraFreecamMixin, Anubis
- * MixinCamera — all detach the camera entity for free look). This module
- * never detaches anything: it watches whether the LOCAL camera entity ever
- * stops tracking the local player (third-person offset anomaly) and whether
- * remote players' spectator transitions coincide with it — the detection
- * half only. No setCameraEntity calls, no movement, no input simulation.
+ * Local Camera Detach Watch (renamed scope, AUDIT P1): watches ONLY the local
+ * client's camera state. A remote player's client-side freecam is not exposed
+ * by normal entity state — this module cannot and does not claim to detect
+ * other players freecamming. It flags when the local camera entity stops
+ * tracking the local player with sustained drift. No setCameraEntity calls,
+ * no movement, no input simulation. Donor seams read-only: Gooba Freecam/
+ * FreecamGameRendererMixin, Purxiy CameraFreecamMixin, Anubis MixinCamera.
  */
 @Environment(EnvType.CLIENT)
 public final class FreecamWatchModule extends ClientModule {
@@ -34,12 +34,11 @@ public final class FreecamWatchModule extends ClientModule {
     private final NumberSetting driftBlocks = this.addSetting("drift-blocks", new NumberSetting("Drift (blocks)", 8.0F, 2.0F, 64.0F).step(1.0F));
     private final NumberSetting driftSeconds = this.addSetting("drift-seconds", new NumberSetting("Drift Sustained (s)", 3.0F, 1.0F, 30.0F).step(1.0F));
 
-    private UUID lastCameraEntityId;
     private Vec3d driftStartPos;
     private long driftStartNanos;
 
     public FreecamWatchModule() {
-        super(NAME, "Passive freecam-state watcher (never detaches the camera).", ModuleCategory.CLIENT);
+        super(NAME, "Local camera detach watch (local client only; never detaches).", ModuleCategory.CLIENT);
         this.usesNotifications();
     }
 
@@ -50,15 +49,14 @@ public final class FreecamWatchModule extends ClientModule {
 
     @Override
     protected void onEnable() {
-        this.lastCameraEntityId = null;
         this.driftStartPos = null;
         this.driftStartNanos = 0L;
     }
 
     @Override
     protected void onDisable() {
-        this.lastCameraEntityId = null;
         this.driftStartPos = null;
+        this.driftStartNanos = 0L;
     }
 
     @EventHandler(stage = Stage.POST)
@@ -93,6 +91,5 @@ public final class FreecamWatchModule extends ClientModule {
         } else {
             this.driftStartPos = null;
         }
-        this.lastCameraEntityId = cameraId;
     }
 }

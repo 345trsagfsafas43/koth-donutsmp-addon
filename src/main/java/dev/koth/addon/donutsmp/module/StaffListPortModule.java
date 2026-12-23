@@ -24,10 +24,11 @@ import net.minecraft.client.network.PlayerListEntry;
  * staff-roster watch over the player list. Stock matches badge text against the
  * role regex (?i)(?<![a-z0-9_])(owner|founder|admin|administrator|mod|moderator|
  * helper|staff|support|developer|dev)(?![a-z0-9_]) plus a hard-coded name list
- * (archivePedro, DrDonutt, CryptoDaveYT). This port applies the same regex to
- * player-list entry names/display names read-only and counts matches; the
- * hard-coded stock names are included verbatim from the javap report.
- * AntiVanish covers the spectator-transition half; this is the roster/count half.
+ * (archivePedro, DrDonutt, CryptoDaveYT). This port applies the regex to profile
+ * names read-only (display-name/team-prefix parsing is not verified — not
+ * claimed). Heuristic only: a regex/list hit is a candidate, not proof of staff
+ * status. Roster diffs compare UUID sets, so simultaneous leave+join is caught.
+ * AntiVanish covers the spectator-transition half; this is the roster half.
  */
 @Environment(EnvType.CLIENT)
 public final class StaffListPortModule extends ClientModule {
@@ -41,8 +42,8 @@ public final class StaffListPortModule extends ClientModule {
     private final BooleanSetting announce = this.addSetting("announce", new BooleanSetting("Announce Changes", true));
 
     private final Set<String> staffNames = new HashSet<>();
-    private final Set<String> knownByUuid = new HashSet<>();
-    private int lastStaffCount = -1;
+    // UUID -> name roster (identity persists across renames; diff joins/leaves).
+    private final java.util.Map<String, String> staffByUuid = new java.util.HashMap<>();
 
     public StaffListPortModule() {
         super(NAME, "KOTH StaffList port: staff roster watch over the player list.", ModuleCategory.CLIENT);
@@ -81,15 +82,13 @@ public final class StaffListPortModule extends ClientModule {
     @Override
     protected void onEnable() {
         this.staffNames.clear();
-        this.knownByUuid.clear();
-        this.lastStaffCount = -1;
+        this.staffByUuid.clear();
     }
 
     @Override
     protected void onDisable() {
         this.staffNames.clear();
-        this.knownByUuid.clear();
-        this.lastStaffCount = -1;
+        this.staffByUuid.clear();
     }
 
     @EventHandler(stage = Stage.POST)
@@ -98,7 +97,7 @@ public final class StaffListPortModule extends ClientModule {
         if (mc.world == null || mc.getNetworkHandler() == null) {
             return;
         }
-        List<String> nowStaff = new ArrayList<>();
+        java.util.Map<String, String> nowStaffByUuid = new java.util.HashMap<>();
         for (PlayerListEntry entry : mc.getNetworkHandler().getPlayerList()) {
             if (entry == null || entry.getProfile() == null) {
                 continue;
@@ -107,20 +106,29 @@ public final class StaffListPortModule extends ClientModule {
             if (name == null) {
                 continue;
             }
-            String uuid = String.valueOf(entry.getProfile().id());
-            boolean staff = looksLikeStaff(name);
-            if (staff) {
-                nowStaff.add(name);
+            if (looksLikeStaff(name)) {
+                nowStaffByUuid.put(String.valueOf(entry.getProfile().id()), name);
             }
-            this.knownByUuid.add(uuid);
         }
-        boolean changed = this.lastStaffCount >= 0 && nowStaff.size() != this.lastStaffCount;
+        // Roster diff by UUID (not count): A leaves + B joins same poll catches.
+        java.util.Set<String> joined = new java.util.HashSet<>(nowStaffByUuid.keySet());
+        joined.removeAll(this.staffByUuid.keySet());
+        java.util.Set<String> left = new java.util.HashSet<>(this.staffByUuid.keySet());
+        left.removeAll(nowStaffByUuid.keySet());
+        boolean firstPoll = this.staffByUuid.isEmpty() && this.staffNames.isEmpty();
         this.staffNames.clear();
-        this.staffNames.addAll(nowStaff);
-        if (changed && this.announce.get() && this.notificationsOn()) {
+        this.staffNames.addAll(nowStaffByUuid.values());
+        this.staffByUuid.clear();
+        this.staffByUuid.putAll(nowStaffByUuid);
+        if (!firstPoll && (!joined.isEmpty() || !left.isEmpty())
+                && this.announce.get() && this.notificationsOn()) {
+            java.util.List<String> joinNames = new ArrayList<>();
+            for (String uuid : joined) {
+                joinNames.add(nowStaffByUuid.get(uuid));
+            }
             ModuleChat.send(this, ModuleChat.body()
-                    .text(String.format(Locale.ROOT, "staff online: %d %s", nowStaff.size(), nowStaff)));
+                    .text(String.format(Locale.ROOT, "staff roster: +%s -%s (online %d, heuristic candidates)",
+                            joinNames, left.size(), nowStaffByUuid.size())));
         }
-        this.lastStaffCount = nowStaff.size();
     }
 }

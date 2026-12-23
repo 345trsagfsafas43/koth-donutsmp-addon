@@ -7,11 +7,12 @@ import java.util.Set;
 /**
  * Chunk-section snapshot diff book — the KOTH stock PlayerBypass mechanism
  * (ShotStore.photograph/ticked), re-implemented pure-Java. Each loaded chunk is
- * fingerprinted per section (block-state id hash + composition signature). When a
- * chunk re-arrives (re-send after eviction) or is re-scanned, sections whose
- * signature changed mark the chunk "ticked" — i.e. something simulated inside it
- * while it was out of view. Storage is capped with LRU eviction; no disk journal
- * in this port (in-memory only, session-scoped).
+ * fingerprinted per section as a COMPOSITION histogram (per-type counts folded
+ * in palette iteration order — NOT a positional fingerprint: same-histogram
+ * rearrangements and same-block property changes can be missed, AUDIT P1).
+ * Callers must label diffs as composition changes, not exact block changes.
+ * When a chunk re-arrives (re-send) or is re-scanned, changed sections mark the
+ * chunk "ticked". Storage capped (LRU); in-memory only, session-scoped.
  */
 public final class ChunkSnapshotBook {
     /**
@@ -22,9 +23,17 @@ public final class ChunkSnapshotBook {
     public record SectionSig(long general, long construction, int present, int constructionCount) {
         public static final SectionSig EMPTY = new SectionSig(0L, 0L, 0, 0);
 
-        /** True when two signatures describe the same section contents for diff purposes. */
+        /**
+         * True when two COMPOSITION signatures match. Includes the construction
+         * fold/count (AUDIT §3.4.1): a construction-only change (material swap
+         * at equal general composition) must count as changed.
+         */
         public boolean sameContents(SectionSig other) {
-            return other != null && this.general == other.general && this.present == other.present;
+            return other != null
+                    && this.general == other.general
+                    && this.present == other.present
+                    && this.construction == other.construction
+                    && this.constructionCount == other.constructionCount;
         }
     }
 
