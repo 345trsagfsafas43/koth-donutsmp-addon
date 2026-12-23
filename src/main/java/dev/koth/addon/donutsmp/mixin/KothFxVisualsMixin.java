@@ -1,9 +1,28 @@
 package dev.koth.addon.donutsmp.mixin;
 
+import dev.koth.addon.donutsmp.module.AmethystBypassPortModule;
 import dev.koth.addon.donutsmp.module.AnticheatProbeModule;
+import dev.koth.addon.donutsmp.module.AntiEspPortModule;
+import dev.koth.addon.donutsmp.module.AntiVanishModule;
+import dev.koth.addon.donutsmp.module.BlockEspPortModule;
+import dev.koth.addon.donutsmp.module.BloodhoundPortModule;
+import dev.koth.addon.donutsmp.module.ChunkFinderPortModule;
+import dev.koth.addon.donutsmp.module.ChunkFinderV2PortModule;
+import dev.koth.addon.donutsmp.module.DeepPlayerPortModule;
+import dev.koth.addon.donutsmp.module.DeepscanPortModule;
 import dev.koth.addon.donutsmp.module.DonutBaseHunterModule;
+import dev.koth.addon.donutsmp.module.FreecamWatchModule;
+import dev.koth.addon.donutsmp.module.FxPrimePortModule;
+import dev.koth.addon.donutsmp.module.FxSusPortModule;
+import dev.koth.addon.donutsmp.module.MeiMeiPortModule;
 import dev.koth.addon.donutsmp.module.PlayerBypassPlusModule;
+import dev.koth.addon.donutsmp.module.PlayerBypassStockModule;
 import dev.koth.addon.donutsmp.module.PrimePulseFinderModule;
+import dev.koth.addon.donutsmp.module.StaffListPortModule;
+import dev.koth.addon.donutsmp.module.SusChunkPortModule;
+import dev.koth.addon.donutsmp.module.SusV2PortModule;
+import dev.koth.addon.donutsmp.module.TerrainScannerPortModule;
+import dev.koth.addon.donutsmp.module.TraderFinderPortModule;
 import dev.koth.addon.fx.KothFxVisuals;
 import dev.koth.addon.fx.module.ClientModule;
 import dev.koth.addon.fx.module.ModuleRegistry;
@@ -32,7 +51,26 @@ abstract class KothFxVisualsMixin {
                 new DonutBaseHunterModule(),
                 new PrimePulseFinderModule(),
                 new PlayerBypassPlusModule(),
-                new AnticheatProbeModule()
+                new AnticheatProbeModule(),
+                new AntiVanishModule(),
+                new PlayerBypassStockModule(),
+                new SusChunkPortModule(),
+                new AmethystBypassPortModule(),
+                new BlockEspPortModule(),
+                new DeepscanPortModule(),
+                new AntiEspPortModule(),
+                new MeiMeiPortModule(),
+                new FxPrimePortModule(),
+                new FxSusPortModule(),
+                new BloodhoundPortModule(),
+                new ChunkFinderPortModule(),
+                new ChunkFinderV2PortModule(),
+                new DeepPlayerPortModule(),
+                new TerrainScannerPortModule(),
+                new SusV2PortModule(),
+                new TraderFinderPortModule(),
+                new StaffListPortModule(),
+                new FreecamWatchModule()
         };
         for (ClientModule module : added) {
             if (ModuleRegistry.get(module.getClass()) == null) {
@@ -49,7 +87,7 @@ abstract class KothFxVisualsMixin {
             return;
         }
         for (String name : List.of(
-                DonutBaseHunterModule.NAME, PrimePulseFinderModule.NAME, PlayerBypassPlusModule.NAME, AnticheatProbeModule.NAME)) {
+                DonutBaseHunterModule.NAME, PrimePulseFinderModule.NAME, PlayerBypassPlusModule.NAME, AnticheatProbeModule.NAME, AntiVanishModule.NAME, PlayerBypassStockModule.NAME, SusChunkPortModule.NAME, AmethystBypassPortModule.NAME, BlockEspPortModule.NAME, DeepscanPortModule.NAME, AntiEspPortModule.NAME, MeiMeiPortModule.NAME, FxPrimePortModule.NAME, FxSusPortModule.NAME, BloodhoundPortModule.NAME, ChunkFinderPortModule.NAME, ChunkFinderV2PortModule.NAME, DeepPlayerPortModule.NAME, TerrainScannerPortModule.NAME, SusV2PortModule.NAME, TraderFinderPortModule.NAME, StaffListPortModule.NAME, FreecamWatchModule.NAME)) {
             if (KothPvpCombat.owns(name) && KothPvpCombat.enabled(name)) {
                 KothRuntimeModules.setEnabled(name, false);
             }

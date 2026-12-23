@@ -21,7 +21,15 @@ public final class SignalBook {
         CHUNK_RESEND("Chunk Resend"),
         FROZEN_ACTIVITY("Frozen Witness"),
         TUNNEL_ENTRANCE("Tunnel Mouth"),
-        MOB_MOVE("Mob Move");
+        MOB_MOVE("Mob Move"),
+        /** Purxiy SectionLightMap UNIFORM payload crossing below the ceiling. */
+        UNIFORM_LIGHT("Uniform Light"),
+        /** Purxiy construction-block scan: placed material below the ceiling, veto-aware. */
+        CONSTRUCTION("Construction"),
+        /** KOTH stock PlayerBypass mechanism: chunk sections changed between snapshots. */
+        CHUNK_TICKED("Chunk Ticked"),
+        /** Geode-growth witnesses (KOTH SusChunkFinder WorldSignalType evidence). */
+        GROWTH("Growth");
 
         public final String title;
 
@@ -29,6 +37,9 @@ public final class SignalBook {
             this.title = title;
         }
     }
+
+    /** Confirmation-window freshness for cross-confirmation (AUDIT §3.1). */
+    public static final long DEFAULT_CONFIRM_WINDOW_NANOS = 120_000_000_000L;
 
     public record View(
             long chunkKey,
@@ -41,8 +52,22 @@ public final class SignalBook {
             int frozenActivity,
             int tunnelEntrances,
             int mobMoves,
-            List<String> recent
+            int uniformLights,
+            int constructions,
+            int chunkTickeds,
+            int growths,
+            List<String> recent,
+            int freshKinds
     ) {
+        /** Backward-compatible constructor (freshKinds computed by caller). */
+        public View(long chunkKey, float score, int zeroLightHits, int lightPulses,
+                    int blockChanges, int tickChanges, int chunkResends, int frozenActivity,
+                    int tunnelEntrances, int mobMoves, int uniformLights, int constructions,
+                    int chunkTickeds, int growths, List<String> recent) {
+            this(chunkKey, score, zeroLightHits, lightPulses, blockChanges, tickChanges,
+                    chunkResends, frozenActivity, tunnelEntrances, mobMoves, uniformLights,
+                    constructions, chunkTickeds, growths, recent, 0);
+        }
         public String summary() {
             StringBuilder out = new StringBuilder();
             append(out, "zero-sky", this.zeroLightHits);
@@ -53,6 +78,10 @@ public final class SignalBook {
             append(out, "frozen", this.frozenActivity);
             append(out, "tunnel", this.tunnelEntrances);
             append(out, "mob", this.mobMoves);
+            append(out, "uniform", this.uniformLights);
+            append(out, "construct", this.constructions);
+            append(out, "ticked", this.chunkTickeds);
+            append(out, "growth", this.growths);
             return out.toString();
         }
 
@@ -72,6 +101,16 @@ public final class SignalBook {
         private long updated;
         private int kindMask;
         private final int[] counts = new int[Kind.values().length];
+        // AUDIT P0 fix: per-kind last-seen nanos. Lifetime counts stay for
+        // diagnostics (summary()); promotion logic (freshKinds) uses only
+        // kinds seen inside the confirmation window. Sentinel is
+        // Long.MIN_VALUE (not 0) so events at t=0 still stamp freshness.
+        private static final long NEVER_SEEN = Long.MIN_VALUE;
+        private final long[] kindLastSeen = new long[Kind.values().length];
+
+        {
+            java.util.Arrays.fill(kindLastSeen, NEVER_SEEN);
+        }
         private final ArrayDeque<String> recent = new ArrayDeque<>();
 
         private float scoreAt(long now, double memoryNanos) {
@@ -81,7 +120,12 @@ public final class SignalBook {
         private void add(Kind kind, float weight, long now, String detail, double memoryNanos) {
             this.score = this.scoreAt(now, memoryNanos) + Math.max(0.0F, weight);
             this.updated = now;
-            this.kindMask |= 1 << kind.ordinal();
+            // Zero-weight diagnostic events (e.g. FROZEN_ACTIVITY markers) do
+            // not stamp freshness — they must not satisfy cross-confirmation.
+            if (weight > 0.0F) {
+                this.kindMask |= 1 << kind.ordinal();
+                this.kindLastSeen[kind.ordinal()] = now;
+            }
             this.counts[kind.ordinal()]++;
             if (detail != null && !detail.isBlank()) {
                 this.recent.addLast(detail);
@@ -89,6 +133,17 @@ public final class SignalBook {
                     this.recent.removeFirst();
                 }
             }
+        }
+
+        private int freshKinds(long now, long windowNanos) {
+            int kinds = 0;
+            for (int i = 0; i < kindLastSeen.length; i++) {
+                long seen = kindLastSeen[i];
+                if (seen != NEVER_SEEN && now - seen < windowNanos) {
+                    kinds++;
+                }
+            }
+            return kinds;
         }
     }
 
@@ -144,7 +199,12 @@ public final class SignalBook {
                 signal.counts[Kind.FROZEN_ACTIVITY.ordinal()],
                 signal.counts[Kind.TUNNEL_ENTRANCE.ordinal()],
                 signal.counts[Kind.MOB_MOVE.ordinal()],
-                List.copyOf(signal.recent)
+                signal.counts[Kind.UNIFORM_LIGHT.ordinal()],
+                signal.counts[Kind.CONSTRUCTION.ordinal()],
+                signal.counts[Kind.CHUNK_TICKED.ordinal()],
+                signal.counts[Kind.GROWTH.ordinal()],
+                List.copyOf(signal.recent),
+                signal.freshKinds(now, DEFAULT_CONFIRM_WINDOW_NANOS)
         );
     }
 
@@ -164,6 +224,7 @@ public final class SignalBook {
             refreshed.updated = now;
             refreshed.kindMask = signal.kindMask;
             System.arraycopy(signal.counts, 0, refreshed.counts, 0, signal.counts.length);
+            System.arraycopy(signal.kindLastSeen, 0, refreshed.kindLastSeen, 0, signal.kindLastSeen.length);
             refreshed.recent.addAll(signal.recent);
             entry.setValue(refreshed);
             if (score >= minScore) {
@@ -178,7 +239,12 @@ public final class SignalBook {
                         refreshed.counts[Kind.FROZEN_ACTIVITY.ordinal()],
                         refreshed.counts[Kind.TUNNEL_ENTRANCE.ordinal()],
                         refreshed.counts[Kind.MOB_MOVE.ordinal()],
-                        List.copyOf(refreshed.recent)
+                        refreshed.counts[Kind.UNIFORM_LIGHT.ordinal()],
+                        refreshed.counts[Kind.CONSTRUCTION.ordinal()],
+                        refreshed.counts[Kind.CHUNK_TICKED.ordinal()],
+                        refreshed.counts[Kind.GROWTH.ordinal()],
+                        List.copyOf(refreshed.recent),
+                        refreshed.freshKinds(now, DEFAULT_CONFIRM_WINDOW_NANOS)
                 ));
             }
         }

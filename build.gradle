@@ -51,6 +51,25 @@ tasks.register('verifyAddon') {
                     !zip.getEntry('dev/koth/addon/donutsmp/module/PrimePulseFinderModule.class') ||
                     !zip.getEntry('dev/koth/addon/donutsmp/module/PlayerBypassPlusModule.class') ||
                     !zip.getEntry('dev/koth/addon/donutsmp/module/AnticheatProbeModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/AntiVanishModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/PlayerBypassStockModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/SusChunkPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/AmethystBypassPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/BlockEspPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/DeepscanPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/AntiEspPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/MeiMeiPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/FxPrimePortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/FxSusPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/BloodhoundPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/ChunkFinderPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/ChunkFinderV2PortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/DeepPlayerPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/TerrainScannerPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/SusV2PortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/TraderFinderPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/StaffListPortModule.class') ||
+                    !zip.getEntry('dev/koth/addon/donutsmp/module/FreecamWatchModule.class') ||
                     !zip.getEntry('koth-donutsmp.mixins.json')) {
                 throw new GradleException('Missing addon modules or metadata')
             }

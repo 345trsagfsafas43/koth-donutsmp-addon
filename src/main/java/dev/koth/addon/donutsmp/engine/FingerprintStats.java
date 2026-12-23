@@ -16,7 +16,9 @@ public final class FingerprintStats {
             Set<String> channels,
             int pingCount,
             double pingMedianGapMs,
+            double pingGapStdMs,
             int corrections,
+            String lastCorrection,
             int chunkDataCount,
             int lightUpdateCount,
             String lastDisconnect
@@ -24,20 +26,27 @@ public final class FingerprintStats {
     }
 
     private String brand = "unknown";
-    private String serverDistances = "unknown";
+    private int viewDistance = -1;
+    private int simulationDistance = -1;
     private final LinkedHashSet<String> channels = new LinkedHashSet<>();
+    // Median/spread window only; pingCount below is the uncapped total.
     private final ArrayDeque<Long> pingTimes = new ArrayDeque<>();
+    private int pingCount;
     private int corrections;
+    private String lastCorrection;
     private int chunkDataCount;
     private int lightUpdateCount;
     private String lastDisconnect;
 
     public void clear() {
         this.brand = "unknown";
-        this.serverDistances = "unknown";
+        this.viewDistance = -1;
+        this.simulationDistance = -1;
         this.channels.clear();
         this.pingTimes.clear();
+        this.pingCount = 0;
         this.corrections = 0;
+        this.lastCorrection = null;
         this.chunkDataCount = 0;
         this.lightUpdateCount = 0;
         this.lastDisconnect = null;
@@ -60,6 +69,7 @@ public final class FingerprintStats {
     }
 
     public void recordPing(long nowNanos) {
+        this.pingCount++;
         this.pingTimes.addLast(nowNanos);
         if (this.pingTimes.size() > 256) {
             this.pingTimes.pollFirst();
@@ -68,16 +78,17 @@ public final class FingerprintStats {
 
     public void recordCorrection(String detail) {
         this.corrections++;
+        this.lastCorrection = detail;
     }
 
-    public void recordJoin(String distances) {
-        if (distances != null && !distances.isBlank()) {
-            this.serverDistances = distances;
-        }
+    public void recordJoin(int view, int simulation) {
+        this.viewDistance = view;
+        this.simulationDistance = simulation;
     }
 
+    // A later ChunkLoadDistance must not erase the sim distance learned at join.
     public void recordDistance(int distance) {
-        this.serverDistances = "view=" + distance;
+        this.viewDistance = distance;
     }
 
     public void recordChunkData(long nowNanos) {
@@ -90,6 +101,7 @@ public final class FingerprintStats {
 
     public Snapshot snapshot(long nowNanos) {
         double medianMs = 0.0;
+        double stdMs = 0.0;
         if (this.pingTimes.size() >= 2) {
             Long previous = null;
             long[] gaps = new long[this.pingTimes.size() - 1];
@@ -100,28 +112,45 @@ public final class FingerprintStats {
                 }
                 previous = time;
             }
-            java.util.Arrays.sort(gaps);
-            medianMs = gaps[gaps.length / 2] / 1_000_000.0;
+            long[] sorted = gaps.clone();
+            java.util.Arrays.sort(sorted);
+            medianMs = sorted[sorted.length / 2] / 1_000_000.0;
+            double mean = 0.0;
+            for (long gap : gaps) {
+                mean += gap;
+            }
+            mean /= gaps.length;
+            double variance = 0.0;
+            for (long gap : gaps) {
+                double delta = gap - mean;
+                variance += delta * delta;
+            }
+            stdMs = Math.sqrt(variance / gaps.length) / 1_000_000.0;
         }
+        String distances = this.viewDistance < 0 && this.simulationDistance < 0
+                ? "unknown"
+                : String.format(Locale.ROOT, "view=%d sim=%d", this.viewDistance, this.simulationDistance);
         return new Snapshot(
                 this.brand,
-                this.serverDistances,
+                distances,
                 Set.copyOf(this.channels),
-                this.pingTimes.size(),
+                this.pingCount,
                 medianMs,
+                stdMs,
                 this.corrections,
+                this.lastCorrection,
                 this.chunkDataCount,
                 this.lightUpdateCount,
                 this.lastDisconnect
         );
     }
 
-    /** Grim-like cadence: very regular transaction pings. Custom/astro tend irregular. */
+    /** Grim-like cadence: very regular transaction pings (low gap spread). Custom/astro tend irregular. */
     public String pingCadence(long nowNanos) {
         Snapshot snapshot = this.snapshot(nowNanos);
         if (snapshot.pingCount() < 8) {
             return "insufficient pings (" + snapshot.pingCount() + ")";
         }
-        return String.format(Locale.ROOT, "%.1f ms median", snapshot.pingMedianGapMs());
+        return String.format(Locale.ROOT, "%.1f ms median, %.1f ms std", snapshot.pingMedianGapMs(), snapshot.pingGapStdMs());
     }
 }

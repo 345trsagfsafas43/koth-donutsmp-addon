@@ -42,7 +42,6 @@ public final class AnticheatProbeModule extends ClientModule {
     private final FingerprintStats stats = new FingerprintStats();
     private final ConcurrentLinkedQueue<Event> pending = new ConcurrentLinkedQueue<>();
     private boolean announcedBrand;
-    private String lastDisconnect;
     private long sessionStartNanos;
 
     public AnticheatProbeModule() {
@@ -59,7 +58,6 @@ public final class AnticheatProbeModule extends ClientModule {
         this.stats.clear();
         this.pending.clear();
         this.announcedBrand = false;
-        this.lastDisconnect = null;
         this.sessionStartNanos = System.nanoTime();
     }
 
@@ -87,10 +85,12 @@ public final class AnticheatProbeModule extends ClientModule {
         } else if (packet instanceof CommonPingS2CPacket) {
             this.pending.add(new Event("ping", Long.toString(now)));
         } else if (packet instanceof PlayerPositionLookS2CPacket look) {
-            this.pending.add(new Event("correction", look.change().position().toString()));
+            // Immutable record components: safe to stringify on the Netty thread.
+            // Relatives tell absolute teleports from relative deltas; the stats keep the last one verbatim.
+            this.pending.add(new Event("correction",
+                    "rel=" + look.relatives() + " pos=" + look.change().position()));
         } else if (packet instanceof GameJoinS2CPacket join) {
-            this.pending.add(new Event("join", String.format(Locale.ROOT,
-                    "view=%d sim=%d", join.viewDistance(), join.simulationDistance())));
+            this.pending.add(new Event("join", join.viewDistance() + "," + join.simulationDistance()));
         } else if (packet instanceof ChunkLoadDistanceS2CPacket distance) {
             this.pending.add(new Event("distance", Integer.toString(distance.getDistance())));
         } else if (packet instanceof ChunkDataS2CPacket) {
@@ -114,7 +114,6 @@ public final class AnticheatProbeModule extends ClientModule {
                 }
                 case "channel" -> this.stats.recordChannel(item.detail());
                 case "disconnect" -> {
-                    this.lastDisconnect = item.detail();
                     this.stats.recordDisconnect(item.detail());
                     if (this.announce.get()) {
                         ModuleChat.send(this, ModuleChat.body().danger("disconnect: ").text(item.detail()));
@@ -123,9 +122,11 @@ public final class AnticheatProbeModule extends ClientModule {
                 case "ping" -> this.stats.recordPing(Long.parseLong(item.detail()));
                 case "correction" -> this.stats.recordCorrection(item.detail());
                 case "join" -> {
-                    this.stats.recordJoin(item.detail());
+                    String[] parts = item.detail().split(",", -1);
+                    this.stats.recordJoin(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
                     if (this.announce.get()) {
-                        ModuleChat.send(this, ModuleChat.body().text("server distances ").value(item.detail()));
+                        ModuleChat.send(this, ModuleChat.body().text("server distances ")
+                                .value("view=" + parts[0] + " sim=" + parts[1]));
                     }
                 }
                 case "distance" -> this.stats.recordDistance(Integer.parseInt(item.detail()));
@@ -139,10 +140,14 @@ public final class AnticheatProbeModule extends ClientModule {
 
     public String summary() {
         FingerprintStats.Snapshot snapshot = this.stats.snapshot(System.nanoTime());
+        // Everything ANTICHEAT.md classification needs, on one line: channel names (not just
+        // the count), ping median *and* spread (regularity is the Grim tell), correction detail.
         return String.format(Locale.ROOT,
-                "brand=%s view/sim=%s channels=%d pings=%d corrections=%d chunkData=%d light=%d disconnect=%s",
-                snapshot.brand(), snapshot.serverDistances(), snapshot.channels().size(),
-                snapshot.pingCount(), snapshot.corrections(), snapshot.chunkDataCount(),
-                snapshot.lightUpdateCount(), this.lastDisconnect == null ? "none" : this.lastDisconnect);
+                "brand=%s view/sim=[%s] channels=%s pings=%d medianGap=%.1fms gapStd=%.1fms corrections=%d lastCorrection=%s chunkData=%d light=%d disconnect=%s",
+                snapshot.brand(), snapshot.serverDistances(), snapshot.channels(),
+                snapshot.pingCount(), snapshot.pingMedianGapMs(), snapshot.pingGapStdMs(),
+                snapshot.corrections(), snapshot.lastCorrection() == null ? "none" : snapshot.lastCorrection(),
+                snapshot.chunkDataCount(),
+                snapshot.lightUpdateCount(), snapshot.lastDisconnect() == null ? "none" : snapshot.lastDisconnect());
     }
 }

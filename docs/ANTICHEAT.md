@@ -44,7 +44,24 @@ movement.
 - Everything server-flavoured, irregular timing, custom strings → custom anticheat;
   tune thresholds from capture (see CONTEXT.md provenance table), not donor defaults.
 
-## Probe module (next build, only on request)
+## Probe module (shipped)
 
-Passive logger module: records fingerprints 1–7 to chat/log for one session,
-no rendering, no input simulation. Output decides which donor assumptions die.
+`AnticheatProbeModule` (CLIENT category, `persistEnabled=false`): passive
+logger recording fingerprints 1–7. Enable it before joining, play a normal
+session (move around — corrections need movement), then disable it or
+disconnect: the mixin session-disables it and the one-line summary prints to
+chat/log, e.g.:
+
+```
+brand=DonutFolia view/sim=[view=12 sim=8] channels=[grim:transactions, ...]
+pings=920 medianGap=50.0ms gapStd=1.2ms corrections=14
+lastCorrection=rel=[] pos=(...) chunkData=... light=... disconnect=none
+```
+
+Classify from that line per the table above (channel/kick names first, then
+cadence regularity — median *and* gap std — then correction frequency).
+`lastCorrection` keeps the last teleport's relatives + target position
+verbatim; setback *size* is distance-to-target at drain time, not measured
+on the Netty thread, so treat a single sample as approximate. Output decides
+which donor assumptions die, then thresholds tune from a known-base vs
+empty-route capture (`docs/CONTEXT.md`).

@@ -2,7 +2,8 @@
 
 ## 1. What this addon is
 
-Three KOTH `ClientModule`s (they appear in KOTH's Visuals menu), built from
+Four KOTH `ClientModule`s (registered into KOTH's catalog at runtime; the
+probe is CLIENT-category), built from
 donor-client mechanisms ported onto KOTH's event/render APIs:
 
 1. **Donut Base Hunter** — signal fusion for DonutSMP base hunting.
@@ -12,6 +13,8 @@ donor-client mechanisms ported onto KOTH's event/render APIs:
    which diffs chunk snapshots). This one never looks at blocks you can see; it
    infers a simulated player from server-side activity in the ring outside your
    own simulation distance.
+4. **Anticheat Probe** — passive fingerprint logger (brand, channels, ping
+   cadence, corrections, server distances; see `docs/ANTICHEAT.md`).
 
 ## 2. Skidding strategy (legal/ethical frame + mechanics)
 

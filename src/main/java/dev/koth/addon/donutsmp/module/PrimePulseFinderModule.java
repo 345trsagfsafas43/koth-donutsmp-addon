@@ -106,6 +106,12 @@ public final class PrimePulseFinderModule extends ClientModule {
         if (deque.size() >= this.updatesNeeded.getInt()) {
             this.candidates.putIfAbsent(key, now);
         }
+        // Bound the map: a flying session touches thousands of one-hit chunks.
+        if (this.hits.size() > 4096) {
+            long cutoff = now - window;
+            this.hits.entrySet().removeIf(entry -> entry.getValue().isEmpty()
+                    || entry.getValue().peekLast() < cutoff);
+        }
     }
 
     @EventHandler
@@ -133,11 +139,13 @@ public final class PrimePulseFinderModule extends ClientModule {
                 continue;
             }
             iterator.remove();
-            this.mark(entry.getKey(), now);
+            // Honest count: hits still inside the window at mark time.
+            int observed = this.hits.getOrDefault(entry.getKey(), new ArrayDeque<>()).size();
+            this.mark(entry.getKey(), now, observed);
         }
     }
 
-    private void mark(long key, long now) {
+    private void mark(long key, long now, int observedUpdates) {
         if (!this.excluded.add(key)) {
             return;
         }
@@ -163,7 +171,8 @@ public final class PrimePulseFinderModule extends ClientModule {
             int z = (cz << 4) + 8;
             ModuleChat.send(this, ModuleChat.body()
                     .text("light pulse source ").coords(x, 64, z)
-                    .text(String.format(Locale.ROOT, " after %d updates", this.updatesNeeded.getInt())));
+                    .text(String.format(Locale.ROOT, " after %d updates (needed %d)",
+                            observedUpdates, this.updatesNeeded.getInt())));
         }
     }
 
