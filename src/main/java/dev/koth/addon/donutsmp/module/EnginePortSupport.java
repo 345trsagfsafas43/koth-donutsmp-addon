@@ -86,12 +86,15 @@ public final class EnginePortSupport {
             this.scannedAt.clear();
             this.shownBases.clear();
             this.shownSuspects.clear();
+            this.suspectAlpha.clear();
+            this.notifiedAt.clear();
         }
     }
 
     /** Rescan cadence for stale chunks (donor RESCAN_TICKS parity, in seconds). */
     public void setRescanSeconds(double seconds) {
-        this.rescanNanos = Math.max(5L, (long) (seconds * 1_000_000_000L));
+        double clamped = Double.isFinite(seconds) ? Math.max(5.0, seconds) : 30.0;
+        this.rescanNanos = (long) (clamped * 1_000_000_000L);
     }
 
     private boolean isScannedFresh(long key, long now) {

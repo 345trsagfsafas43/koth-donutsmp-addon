@@ -660,7 +660,11 @@ public final class PlayerBypassPlusModule extends ClientModule {
 
         MinecraftClient mc = MinecraftClient.getInstance();
 
-        if (mc.world == null || mc.player == null || event.pos == null || event.pos.getY() < 0) {
+        // AUDIT P1: no blanket negative-Y rejection (dims go to -64). Gate on
+        // the live world's actual bounds + detection ceiling instead.
+        if (mc.world == null || mc.player == null || event.pos == null
+                || event.pos.getY() < mc.world.getBottomY()
+                || event.pos.getY() > LightClassifier.BASE_DETECT_CEILING_Y) {
 
             return;
 
@@ -723,6 +727,13 @@ public final class PlayerBypassPlusModule extends ClientModule {
         this.signals.setMemorySeconds(this.memorySeconds.get());
 
         if (!LevelUtil.isOverworld(mc.world)) {
+            // AUDIT P1: clear transient visuals before the dimension gate so
+            // Overworld plates/peaks never render in Nether/End.
+            this.peaks.clear();
+            this.field.clear();
+            this.raw.clear();
+            this.shownBases.clear();
+            this.shownSuspects.clear();
 
             return;
 

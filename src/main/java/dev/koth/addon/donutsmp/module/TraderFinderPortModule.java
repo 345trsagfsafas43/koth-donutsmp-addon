@@ -69,7 +69,10 @@ public final class TraderFinderPortModule extends ClientModule {
         }
         this.support.onWorldChange(mc.world);
         long now = System.nanoTime();
-        double radiusSq = Math.pow(this.heatRadius.get(), 2);
+        // AUDIT P1: stillness uses a tiny per-sample epsilon against an ANCHOR
+        // position (stationary start), not the 12-block heat radius per tick.
+        // Heat Radius stays the spatial neighborhood for heat attribution.
+        double stillEpsilonSq = 0.02 * 0.02;
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         // Stock llama linking: TraderLlamaEntity within Llama Radius of a trader
         // shares the trader's heat (a leashed trader llama = player-placed).
@@ -94,11 +97,19 @@ public final class TraderFinderPortModule extends ClientModule {
             int id = trader.getId();
             seen.add(id);
             TraderState previous = this.traders.get(id);
-            double dx = trader.getX() - (previous == null ? trader.getX() : previous.x());
-            double dz = trader.getZ() - (previous == null ? trader.getZ() : previous.z());
-            boolean moved = previous != null && dx * dx + dz * dz > radiusSq;
+            // Anchor = position when the still timer started. Any drift beyond
+            // epsilon from the anchor resets the timer AND re-anchors, so slow
+            // wander (0.1-1 block/tick) never accumulates as "still".
+            double dx = previous == null ? 0.0 : trader.getX() - previous.x();
+            double dz = previous == null ? 0.0 : trader.getZ() - previous.z();
+            double dy = previous == null ? 0.0 : trader.getY() - previous.y();
+            boolean moved = previous != null
+                    && dx * dx + dz * dz + dy * dy > stillEpsilonSq;
             long stillSince = previous == null || moved ? now : previous.stillSinceNanos();
-            this.traders.put(id, new TraderState(trader.getX(), trader.getY(), trader.getZ(), stillSince));
+            double anchorX = moved || previous == null ? trader.getX() : previous.x();
+            double anchorY = moved || previous == null ? trader.getY() : previous.y();
+            double anchorZ = moved || previous == null ? trader.getZ() : previous.z();
+            this.traders.put(id, new TraderState(anchorX, anchorY, anchorZ, stillSince));
             double stillSeconds = (now - stillSince) / 1_000_000_000.0;
             if (stillSeconds >= this.heatSeconds.get()) {
                 long key = ChunkPos.toLong(trader.getBlockPos().getX() >> 4, trader.getBlockPos().getZ() >> 4);
